@@ -1,10 +1,11 @@
-# Corrib River Level & Flow Monitor (Galway Rowing Alerts)
+# Corrib River Level & Flow Monitor (Galway Rowing Alerts & Dashboard)
 
-Automated Python monitor that tracks live River Corrib water levels, hourly rate-of-change trends (`cm/hr`), relative OPW percentile bands, estimated river discharge (`m³/s`) with descriptive stream ratings, and probable Galway Barrage (Salmon Weir) gate openings—sending push notifications directly to mobile via **ntfy.sh**.
+Automated Python monitor and live GitHub Pages dashboard tracking River Corrib water levels, 1-hour and 12-hour rate-of-change trends (`cm`), relative OPW percentile bands, estimated river discharge (`m³/s`) with descriptive stream ratings, and probable Galway Barrage (Salmon Weir) gate openings—with push notifications delivered via **ntfy.sh**.
 
 * **Created:** December 12, 2026
 * **Attribution:** Built with assistance from **Google Gemini**
 * **Data Source:** Office of Public Works (OPW) Hydrometric Network (`waterlevel.ie`)
+* **Future Club Distribution Option:** See [`WHATSAPP_OPTION.md`](./WHATSAPP_OPTION.md) for WhatsApp group integration notes and annual cost estimates.
 
 ---
 
@@ -21,7 +22,16 @@ The script polls the official OPW 24-hour CSV endpoints every **15 minutes** via
 
 ---
 
-## 2. How Alerts & Reports Work
+## 2. Live Web Dashboard (`GitHub Pages`)
+
+The repository includes a lightweight, zero-dependency dashboard (`index.html`) backed by `data.json` (automatically updated every 15 minutes by GitHub Actions):
+* **Live Overview:** Displays current estimated discharge (`m³/s`), stream rating, Barrage gate status, and individual station cards showing current staff-gauge height (`m`), 1-hour change (`cm`), and 12-hour change (`cm`).
+* **12-Hour Trend Chart:** Plots the past 12 hours of 15-minute readings across all four stations—covering a full ~12.4-hour Galway Bay tidal cycle so natural tidal rises at Barrage Downstream (`30097`) can be distinguished from sudden gate openings.
+* **Hosting:** Served directly from the `main` branch (`/ (root)`) via **Settings → Pages** at `https://<your-github-username>.github.io/Corrib-levels/`.
+
+---
+
+## 3. How Push Alerts & Reports Work (`ntfy.sh`)
 
 1. **Daily Morning Report (`07:00 UTC`)**
    * Sends a summary every morning (7:00 AM GMT / 8:00 AM IST) showing current staff-gauge heights (`m`), hourly rate of change (`cm/hr`), relative percentile classifications (`NORMAL`, `ABOVE NORMAL`, `HIGH >90%`, `VERY HIGH >95%`, `AT/ABOVE RECORD MAX`), and estimated flow (`m³/s`) with a descriptive stream rating.
@@ -30,11 +40,11 @@ The script polls the official OPW 24-hour CSV endpoints every **15 minutes** via
 3. **Probable Barrage Gate-Opening Alerts**
    * Triggers a high-priority push alert when **Barrage Downstream (`30097`)** rises by **≥ 8.0 cm/hr** while **Barrage Upstream (`30099`)** holds steady or drops (`≤ +1.5 cm/hr`), firing once when the threshold is initially crossed.
 4. **On-Demand Manual Check**
-   * Triggering **Actions → Corrib River Monitor → Run workflow** always sends an immediate report to your phone, regardless of current river levels.
+   * Triggering **Actions → Corrib River Monitor → Run workflow** always sends an immediate report to your phone and refreshes `data.json`.
 
 ---
 
-## 3. Flow Rate Estimation, Bands & Expected Accuracy
+## 4. Flow Rate Estimation, Bands & Expected Accuracy
 
 ### How Flow (`m³/s`) Is Calculated
 Because the OPW real-time feed for Quincentennial Bridge (`30096`) publishes water level (stage, h, in meters) rather than live volumetric discharge, the script estimates flow using a standard **power-law stage–discharge rating formula**:
@@ -67,21 +77,24 @@ To make the numeric discharge easier to interpret before an outing, `classify_fl
 
 ---
 
-## 4. Repository Structure
+## 5. Repository Structure
 
 ```text
-├── monitor.py                  # Main Python script fetching OPW CSVs & sending ntfy alerts
+├── monitor.py                  # Python script fetching OPW CSVs, writing data.json & sending ntfy alerts
+├── data.json                   # Auto-generated JSON snapshot powering the web dashboard (updated every 15m)
+├── index.html                  # GitHub Pages dashboard with station cards & 12-hour HTML5 Canvas trend chart
 ├── .github/
 │   └── workflows/
-│       └── check.yml           # GitHub Actions schedule (runs every 15 mins)
+│       └── check.yml           # GitHub Actions schedule (runs every 15 mins & commits data.json)
+├── WHATSAPP_OPTION.md          # Club WhatsApp group gateway integration notes & annual cost estimate
 └── README.md                   # Documentation, flow methodology & maintenance guide
 ```
 
 ---
 
-## 5. Setup & Maintenance
+## 6. Setup & Maintenance
 
 * **GitHub Secret (`NTFY_TOPIC`):** Stored under **Settings → Secrets and variables → Actions → Repository secrets**. Contains your private `ntfy.sh` topic name (without the `https://ntfy.sh` prefix).
 * **Calibrating Thresholds:** Cross-check `p50`, `p90`, `p95`, and `max_rec` in `monitor.py` against [OPW Hydro-Data](https://waterlevel.ie) or your rowing club's internal red/amber flag staff-gauge rules.
-* **GitHub Actions 60-Day Inactivity Pause:** GitHub automatically disables scheduled workflows on repositories with no commits after **60 days**. GitHub will email you beforehand; open the **Actions** tab, select **Corrib River Monitor**, and click **Enable workflow** to resume.
-* **Spring High Tide Caveat:** Because **Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Cross-check downstream spikes against upstream changes (`30099`) and Galway Harbour tide times.
+* **Workflow Activity:** Because `check.yml` commits updated `data.json` snapshots when river readings change, the repository stays active automatically without hitting GitHub's 60-day inactivity pause.
+* **Spring High Tide Caveat:** Because **Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Use the 12-hour chart to compare downstream tidal curves against upstream changes (`30099`).
