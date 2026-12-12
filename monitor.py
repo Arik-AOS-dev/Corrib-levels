@@ -13,7 +13,7 @@ STATIONS = {
     "30097": {"name": "Barrage Downstream", "p50": 0.60, "p90": 1.10, "p95": 1.35, "max_rec": 2.10},
 }
 
-DS_GATE_SPIKE_CM = 6.0
+DS_GATE_SPIKE_CM_HR = 8.0   # Alert if Barrage D/S rises >= 8.0 cm/hr while U/S holds steady/drops
 DAILY_REPORT_HOUR_UTC = 7
 
 def build_csv_url(station_id):
@@ -78,31 +78,31 @@ def main():
     report_lines = []
     alerts = []
     latest_vals = {}
-    deltas_30min = {}
-    prev_deltas_30min = {}
+    deltas_hr = {}
+    prev_deltas_hr = {}
 
     for sid, cfg in STATIONS.items():
         series = fetch_series(sid)
-        if len(series) < 4:
+        if len(series) < 6:
             report_lines.append(f"• {cfg['name']}: No recent data")
             continue
 
         _, val_now = series[-1]
         _, val_prev = series[-2]      # 15 mins ago
-        _, val_30min_ago = series[-3] # 30 mins ago
-        _, val_45min_ago = series[-4] # 45 mins ago
+        _, val_1hr_ago = series[-5]   # 60 mins ago (4 x 15-min intervals)
+        _, val_75m_ago = series[-6]   # 75 mins ago (for previous 1-hr window)
 
-        delta_cm = round((val_now - val_30min_ago) * 100, 1)
-        prev_delta_cm = round((val_prev - val_45min_ago) * 100, 1)
+        delta_cm_hr = round((val_now - val_1hr_ago) * 100, 1)
+        prev_delta_cm_hr = round((val_prev - val_75m_ago) * 100, 1)
 
         latest_vals[sid] = val_now
-        deltas_30min[sid] = delta_cm
-        prev_deltas_30min[sid] = prev_delta_cm
+        deltas_hr[sid] = delta_cm_hr
+        prev_deltas_hr[sid] = prev_delta_cm_hr
         band = classify_level(val_now, cfg)
 
-        sign = "+" if delta_cm >= 0 else ""
+        sign = "+" if delta_cm_hr >= 0 else ""
         report_lines.append(
-            f"• {cfg['name']}: {val_now:.3f}m ({sign}{delta_cm}cm/30min) — {band}"
+            f"• {cfg['name']}: {val_now:.3f}m ({sign}{delta_cm_hr}cm/hr) — {band}"
         )
 
         # Alert ONLY when crossing upward into p90, p95, or record max
@@ -110,14 +110,14 @@ def main():
             if severity_rank(val_now, cfg) > severity_rank(val_prev, cfg):
                 alerts.append(f"{cfg['name']} crossed into {band} ({val_now:.3f}m)")
 
-    # Detect new Barrage gate opening (alert once when spike first crosses threshold)
-    ds_jump = deltas_30min.get("30097", 0.0)
-    prev_ds_jump = prev_deltas_30min.get("30097", 0.0)
-    us_delta = deltas_30min.get("30099", 0.0)
+    # Detect new Barrage gate opening (alert once when 1-hr spike first crosses threshold)
+    ds_jump = deltas_hr.get("30097", 0.0)
+    prev_ds_jump = prev_deltas_hr.get("30097", 0.0)
+    us_delta = deltas_hr.get("30099", 0.0)
 
-    if ds_jump >= DS_GATE_SPIKE_CM and prev_ds_jump < DS_GATE_SPIKE_CM and us_delta <= 1.0:
+    if ds_jump >= DS_GATE_SPIKE_CM_HR and prev_ds_jump < DS_GATE_SPIKE_CM_HR and us_delta <= 1.5:
         alerts.append(
-            f"Probable Barrage gate opening: D/S +{ds_jump}cm/30min (U/S {us_delta:+.1f}cm/30min)"
+            f"Probable Barrage gate opening: D/S +{ds_jump}cm/hr (U/S {us_delta:+.1f}cm/hr)"
         )
 
     est_flow = estimate_flow_m3s(latest_vals.get("30096", 0.55))
