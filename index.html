@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Corrib River &amp; Rowing Conditions</title>
-  <script src="https://jsdelivr.net"></script>
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --ok: #22c55e; --warn: #f59e0b; --danger: #ef4444; --accent: #38bdf8; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
@@ -26,7 +25,12 @@
     .st-band { font-size: 0.8rem; font-weight: 600; margin-bottom: 8px; }
     .deltas { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); border-top: 1px solid #334155; padding-top: 8px; }
     .chart-card { background: var(--card); border-radius: 10px; padding: 16px; }
-    .chart-card h2 { font-size: 1rem; margin: 0 0 12px 0; color: var(--muted); }
+    .chart-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .chart-card h2 { font-size: 1rem; margin: 0; color: var(--muted); }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.82rem; color: #cbd5e1; }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    canvas { width: 100%; height: 280px; display: block; }
     footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 16px; }
   </style>
 </head>
@@ -49,8 +53,11 @@
     <div class="grid" id="cards"></div>
 
     <div class="chart-card">
-      <h2>12-Hour Water Level Trend (m)</h2>
-      <canvas id="trendChart" height="120"></canvas>
+      <div class="chart-header">
+        <h2>12-Hour Water Level Trend (m)</h2>
+        <div class="legend" id="legend"></div>
+      </div>
+      <canvas id="trendChart"></canvas>
     </div>
 
     <footer>Data: OPW Hydrometric Network (waterlevel.ie) • Updates every 15 mins via GitHub Actions</footer>
@@ -60,12 +67,95 @@
     const ORDER = ["30098", "30096", "30099", "30097"];
     const COLORS = { "30098": "#38bdf8", "30096": "#22c55e", "30099": "#f59e0b", "30097": "#f43f5e" };
     const fmtDelta = (v) => (v >= 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
+    let cachedData = null;
+
+    function drawChart(data) {
+      const canvas = document.getElementById("trendChart");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = 280 * dpr;
+
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const W = rect.width;
+      const H = 280;
+      const pad = { top: 14, right: 16, bottom: 28, left: 46 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      ctx.clearRect(0, 0, W, H);
+
+      let allVals = [];
+      let labels = [];
+      ORDER.forEach((sid) => {
+        const st = data.stations[sid];
+        if (st && st.history_12h && st.history_12h.length) {
+          st.history_12h.forEach((p) => allVals.push(p.v));
+          if (!labels.length) labels = st.history_12h.map((p) => p.t.slice(11, 16));
+        }
+      });
+
+      if (!allVals.length) return;
+
+      let minV = Math.min(...allVals);
+      let maxV = Math.max(...allVals);
+      const span = Math.max(maxV - minV, 0.05);
+      minV = Math.floor((minV - span * 0.1) * 20) / 20;
+      maxV = Math.ceil((maxV + span * 0.1) * 20) / 20;
+
+      // Grid lines & Y labels
+      ctx.strokeStyle = "#334155";
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+
+      const steps = 5;
+      for (let i = 0; i <= steps; i++) {
+        const val = minV + ((maxV - minV) * i) / steps;
+        const y = pad.top + plotH - (plotH * i) / steps;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(val.toFixed(2) + "m", pad.left - 6, y);
+      }
+
+      // X labels
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      const xStep = Math.max(1, Math.floor(labels.length / 6));
+      for (let i = 0; i < labels.length; i += xStep) {
+        const x = pad.left + (plotW * i) / Math.max(1, labels.length - 1);
+        ctx.fillText(labels[i], x, H - pad.bottom + 8);
+      }
+
+      // Plot station lines
+      ORDER.forEach((sid) => {
+        const st = data.stations[sid];
+        if (!st || !st.history_12h || !st.history_12h.length) return;
+        const pts = st.history_12h;
+
+        ctx.strokeStyle = COLORS[sid];
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const x = pad.left + (plotW * idx) / Math.max(1, pts.length - 1);
+          const y = pad.top + plotH - ((pt.v - minV) / (maxV - minV)) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      });
+    }
 
     async function loadDashboard() {
       try {
         const res = await fetch("data.json?t=" + Date.now());
         if (!res.ok) throw new Error("data.json not found yet");
         const data = await res.json();
+        cachedData = data;
 
         document.getElementById("updated").textContent = "Last updated: " + data.updated_utc;
         document.getElementById("flow-val").textContent = `~${data.flow_m3s} m³/s`;
@@ -76,9 +166,9 @@
         if (data.gate_spike_active) gateBox.classList.add("gate-alert");
 
         const cardsEl = document.getElementById("cards");
+        const legendEl = document.getElementById("legend");
         cardsEl.innerHTML = "";
-        const datasets = [];
-        let labels = [];
+        legendEl.innerHTML = "";
 
         ORDER.forEach((sid) => {
           const st = data.stations[sid];
@@ -97,39 +187,19 @@
           `;
           cardsEl.appendChild(card);
 
-          if (st.history_12h && st.history_12h.length) {
-            if (!labels.length) {
-              labels = st.history_12h.map((pt) => pt.t.slice(11, 16));
-            }
-            datasets.push({
-              label: st.name,
-              data: st.history_12h.map((pt) => pt.v),
-              borderColor: COLORS[sid],
-              backgroundColor: COLORS[sid],
-              borderWidth: 2,
-              pointRadius: 0,
-              tension: 0.25,
-            });
-          }
+          const item = document.createElement("div");
+          item.className = "legend-item";
+          item.innerHTML = `<span class="dot" style="background:${COLORS[sid]}"></span>${st.name}`;
+          legendEl.appendChild(item);
         });
 
-        new Chart(document.getElementById("trendChart"), {
-          type: "line",
-          data: { labels, datasets },
-          options: {
-            responsive: true,
-            interaction: { mode: "index", intersect: false },
-            plugins: { legend: { labels: { color: "#cbd5e1" } } },
-            scales: {
-              x: { ticks: { color: "#94a3b8", maxTicksLimit: 12 }, grid: { color: "#334155" } },
-              y: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" }, title: { display: true, text: "Stage (m)", color: "#94a3b8" } }
-            }
-          }
-        });
+        drawChart(data);
       } catch (err) {
         document.getElementById("updated").textContent = "Waiting for first data.json run — trigger Actions → Run workflow.";
       }
     }
+
+    window.addEventListener("resize", () => { if (cachedData) drawChart(cachedData); });
     loadDashboard();
   </script>
 </body>
