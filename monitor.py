@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 
 STATIONS = {
-    "30098": {"name": "Dangan", "p50": 0.35, "p90": 0.65, "p95": 0.78, "max_rec": 1.15},
-    "30096": {"name": "Quincentennial Bridge", "p50": 0.55, "p90": 0.78, "p95": 0.90, "max_rec": 1.25},
-    "30099": {"name": "Barrage Upstream", "p50": 0.25, "p90": 0.50, "p95": 0.62, "max_rec": 0.95},
-    "30097": {"name": "Barrage Downstream", "p50": 0.60, "p90": 1.10, "p95": 1.35, "max_rec": 2.10},
+    "30098": {"name": "Dangan", "p50": 0.45, "p90": 0.72, "p95": 0.85, "max_rec": 1.25},
+    "30096": {"name": "Quincentennial Bridge", "p50": 0.55, "p90": 0.80, "p95": 0.92, "max_rec": 1.30},
+    "30099": {"name": "Barrage Upstream", "p50": 0.22, "p90": 0.42, "p95": 0.55, "max_rec": 0.85},
+    "30097": {"name": "Barrage Downstream", "p50": 1.50, "p90": 2.45, "p95": 2.75, "max_rec": 3.20},
 }
 
 DS_GATE_SPIKE_CM_HR = 8.0
