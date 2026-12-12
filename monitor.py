@@ -62,6 +62,21 @@ def estimate_flow_m3s(quin_level_m):
         return 15.0
     return round(165.0 * ((quin_level_m - 0.10) ** 1.65), 1)
 
+def classify_flow(flow_m3s):
+    if flow_m3s >= 208.0:
+        return "EXTREME / RECORD FLOOD"
+    if flow_m3s >= 114.0:
+        return "VERY HIGH / FLOOD FLOW (>95%)"
+    if flow_m3s >= 87.0:
+        return "HIGH FLOW (>90%)"
+    if flow_m3s >= 75.0:
+        return "HEAVY STREAM (80-90%)"
+    if flow_m3s >= 62.0:
+        return "FRESH / STRONG STREAM (70-80%)"
+    if flow_m3s >= 45.0:
+        return "MODERATE STREAM (50-70%)"
+    return "NORMAL / LIGHT STREAM (<50%)"
+
 def send_ntfy(title, message, priority="default"):
     if not NTFY_TOPIC:
         raise ValueError("NTFY_TOPIC secret is empty or missing in GitHub Secrets.")
@@ -121,7 +136,8 @@ def main():
         )
 
     est_flow = estimate_flow_m3s(latest_vals.get("30096", 0.55))
-    report_lines.append(f"\nEst. River Flow: ~{est_flow} m³/s")
+    flow_band = classify_flow(est_flow)
+    report_lines.append(f"\nEst. River Flow: ~{est_flow} m³/s — {flow_band}")
 
     now_utc = datetime.now(timezone.utc)
     is_morning_brief = (now_utc.hour == DAILY_REPORT_HOUR_UTC and now_utc.minute < 15)
