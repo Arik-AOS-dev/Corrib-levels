@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import urllib.error
 import urllib.request
@@ -13,7 +14,7 @@ STATIONS = {
     "30097": {"name": "Barrage Downstream", "p50": 0.60, "p90": 1.10, "p95": 1.35, "max_rec": 2.10},
 }
 
-DS_GATE_SPIKE_CM_HR = 8.0   # Alert if Barrage D/S rises >= 8.0 cm/hr while U/S holds steady/drops
+DS_GATE_SPIKE_CM_HR = 8.0
 DAILY_REPORT_HOUR_UTC = 7
 
 def build_csv_url(station_id):
@@ -95,6 +96,7 @@ def main():
     latest_vals = {}
     deltas_hr = {}
     prev_deltas_hr = {}
+    dashboard_stations = {}
 
     for sid, cfg in STATIONS.items():
         series = fetch_series(sid)
@@ -102,13 +104,18 @@ def main():
             report_lines.append(f"• {cfg['name']}: No recent data")
             continue
 
-        _, val_now = series[-1]
-        _, val_prev = series[-2]      # 15 mins ago
-        _, val_1hr_ago = series[-5]   # 60 mins ago (4 x 15-min intervals)
-        _, val_75m_ago = series[-6]   # 75 mins ago (for previous 1-hr window)
+        ts_now, val_now = series[-1]
+        _, val_prev = series[-2]
+        _, val_1hr_ago = series[-5]
+        _, val_75m_ago = series[-6]
+
+        # 12 hours ago = 48 x 15-min intervals (fallback to oldest available if shorter)
+        idx_12hr = -49 if len(series) >= 49 else 0
+        _, val_12hr_ago = series[idx_12hr]
 
         delta_cm_hr = round((val_now - val_1hr_ago) * 100, 1)
         prev_delta_cm_hr = round((val_prev - val_75m_ago) * 100, 1)
+        delta_cm_12hr = round((val_now - val_12hr_ago) * 100, 1)
 
         latest_vals[sid] = val_now
         deltas_hr[sid] = delta_cm_hr
@@ -120,17 +127,33 @@ def main():
             f"• {cfg['name']}: {val_now:.3f}m ({sign}{delta_cm_hr}cm/hr) — {band}"
         )
 
-        # Alert ONLY when crossing upward into p90, p95, or record max
+        # Save last 49 points (~12 hours) for dashboard chart
+        recent_12h = [{"t": t, "v": v} for t, v in series[-49:]]
+        dashboard_stations[sid] = {
+            "name": cfg["name"],
+            "timestamp": ts_now,
+            "level_m": round(val_now, 3),
+            "delta_1h_cm": delta_cm_hr,
+            "delta_12h_cm": delta_cm_12hr,
+            "band": band,
+            "severity": severity_rank(val_now, cfg),
+            "p50": cfg["p50"],
+            "p90": cfg["p90"],
+            "p95": cfg["p95"],
+            "max_rec": cfg["max_rec"],
+            "history_12h": recent_12h,
+        }
+
         if sid in ("30098", "30096", "30099"):
             if severity_rank(val_now, cfg) > severity_rank(val_prev, cfg):
                 alerts.append(f"{cfg['name']} crossed into {band} ({val_now:.3f}m)")
 
-    # Detect new Barrage gate opening (alert once when 1-hr spike first crosses threshold)
     ds_jump = deltas_hr.get("30097", 0.0)
     prev_ds_jump = prev_deltas_hr.get("30097", 0.0)
     us_delta = deltas_hr.get("30099", 0.0)
+    gate_alert_active = (ds_jump >= DS_GATE_SPIKE_CM_HR and us_delta <= 1.5)
 
-    if ds_jump >= DS_GATE_SPIKE_CM_HR and prev_ds_jump < DS_GATE_SPIKE_CM_HR and us_delta <= 1.5:
+    if gate_alert_active and prev_ds_jump < DS_GATE_SPIKE_CM_HR:
         alerts.append(
             f"Probable Barrage gate opening: D/S +{ds_jump}cm/hr (U/S {us_delta:+.1f}cm/hr)"
         )
@@ -140,6 +163,21 @@ def main():
     report_lines.append(f"\nEst. River Flow: ~{est_flow} m³/s — {flow_band}")
 
     now_utc = datetime.now(timezone.utc)
+    dashboard_payload = {
+        "updated_utc": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
+        "flow_m3s": est_flow,
+        "flow_band": flow_band,
+        "gate_spike_active": gate_alert_active,
+        "gate_note": (
+            f"Probable gate opening detected (D/S {ds_jump:+.1f} cm/hr, U/S {us_delta:+.1f} cm/hr)"
+            if gate_alert_active
+            else f"Normal gate regulation (D/S {ds_jump:+.1f} cm/hr, U/S {us_delta:+.1f} cm/hr)"
+        ),
+        "stations": dashboard_stations,
+    }
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(dashboard_payload, f, indent=2)
+
     is_morning_brief = (now_utc.hour == DAILY_REPORT_HOUR_UTC and now_utc.minute < 15)
     is_manual_test = (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
 
