@@ -1,5 +1,6 @@
 import csv
 import os
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -15,16 +16,18 @@ STATIONS = {
 DS_GATE_SPIKE_CM = 6.0
 DAILY_REPORT_HOUR_UTC = 7
 
-
 def build_csv_url(station_id):
-    return "https://waterlevel.ie" + "/data/day/" + f"00000{station_id}_0001.csv"
-
+    return "https://waterlevel.ie" + "/data/day/" + f"{station_id}_0001.csv"
 
 def fetch_series(station_id):
     url = build_csv_url(station_id)
     req = urllib.request.Request(url, headers={"User-Agent": "CorribRowingMonitor/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        lines = resp.read().decode("utf-8").splitlines()
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            lines = resp.read().decode("utf-8").splitlines()
+    except urllib.error.HTTPError as e:
+        print(f"Warning: {url} returned HTTP {e.code}")
+        return []
     rows = []
     for row in csv.reader(lines):
         if len(row) >= 2 and row[0][:4].isdigit():
@@ -33,7 +36,6 @@ def fetch_series(station_id):
             except ValueError:
                 continue
     return rows
-
 
 def classify_level(val, cfg):
     if val >= cfg["max_rec"]:
@@ -46,12 +48,10 @@ def classify_level(val, cfg):
         return "ABOVE NORMAL (50-90%)"
     return "NORMAL (<50%)"
 
-
 def estimate_flow_m3s(quin_level_m):
     if quin_level_m <= 0.15:
         return 15.0
     return round(165.0 * ((quin_level_m - 0.10) ** 1.65), 1)
-
 
 def send_ntfy(title, message, priority="default"):
     if not NTFY_TOPIC:
@@ -64,7 +64,6 @@ def send_ntfy(title, message, priority="default"):
         method="POST",
     )
     urllib.request.urlopen(req, timeout=15)
-
 
 def main():
     report_lines = []
@@ -116,7 +115,6 @@ def main():
         title = "Corrib Rowing Report"
         body = "\n".join(report_lines)
         send_ntfy(title, body, priority="default")
-
 
 if __name__ == "__main__":
     main()
