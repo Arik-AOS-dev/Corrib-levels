@@ -1,6 +1,6 @@
 # Corrib River Level & Flow Monitor (Galway Rowing Alerts)
 
-Automated Python monitor that tracks live River Corrib water levels, 30-minute rate-of-change trends, relative OPW percentile bands, estimated river discharge (m³/s), and probable Galway Barrage (Salmon Weir) gate openings—sending push notifications directly to mobile via **ntfy.sh**.
+Automated Python monitor that tracks live River Corrib water levels, hourly rate-of-change trends (`cm/hr`), relative OPW percentile bands, estimated river discharge (`m³/s`), and probable Galway Barrage (Salmon Weir) gate openings—sending push notifications directly to mobile via **ntfy.sh**.
 
 * **Created:** December 12, 2026
 * **Attribution:** Built with assistance from **Google Gemini**
@@ -15,7 +15,7 @@ The script polls the official OPW 24-hour CSV endpoints every **15 minutes** via
 | Station Name | OPW ID | Role in Rowing Assessment |
 | :--- | :--- | :--- |
 | **Dangan** | `30098` | Upper training stretch level & percentile band |
-| **Quincentennial Bridge** | `30096` | Mid-course level, percentile band, and baseline for estimated flow (m³/s) |
+| **Quincentennial Bridge** | `30096` | Mid-course level, percentile band, and baseline for estimated flow (`m³/s`) |
 | **Galway Barrage Upstream** | `30099` | Headwater pool level directly above the weir & club slipways |
 | **Galway Barrage Downstream** | `30097` | Tailwater level below the weir; rapid rises indicate sluice gate openings |
 
@@ -24,47 +24,51 @@ The script polls the official OPW 24-hour CSV endpoints every **15 minutes** via
 ## 2. How Alerts & Reports Work
 
 1. **Daily Morning Report (`07:00 UTC`)**
-   * Sends a summary every morning (7:00 AM GMT / 8:00 AM IST) showing current staff-gauge heights (m), 30-minute deltas (cm/30m), relative percentile classifications (`NORMAL`, `ABOVE NORMAL`, `HIGH >90%`, `VERY HIGH >95%`, `AT/ABOVE RECORD MAX`), and estimated flow.
-2. **High-Water Alerts (`>= 90th Percentile`)**
-   * Triggers a high-priority push alert if **Dangan**, **Quincentennial Bridge**, or **Barrage Upstream** reaches or exceeds its configured `p90` threshold.
+   * Sends a summary every morning (7:00 AM GMT / 8:00 AM IST) showing current staff-gauge heights (`m`), hourly rate of change (`cm/hr`), relative percentile classifications (`NORMAL`, `ABOVE NORMAL`, `HIGH >90%`, `VERY HIGH >95%`, `AT/ABOVE RECORD MAX`), and estimated flow (`m³/s`).
+2. **Threshold-Crossing High-Water Alerts (With Cooldown)**
+   * Triggers a high-priority push alert **only when** **Dangan**, **Quincentennial Bridge**, or **Barrage Upstream** crosses upward into `HIGH (>90%)`, `VERY HIGH (>95%)`, or `AT/ABOVE RECORD MAX`—preventing repeated 15-minute notifications once levels stabilize.
 3. **Probable Barrage Gate-Opening Alerts**
-   * Triggers a high-priority push alert if **Barrage Downstream (`30097`)** rises by **≥ 6.0 cm in 30 minutes** while **Barrage Upstream (`30099`)** holds steady or drops (≤ +1.0 cm), signaling increased downstream draw/pull.
+   * Triggers a high-priority push alert when **Barrage Downstream (`30097`)** rises by **≥ 8.0 cm/hr** while **Barrage Upstream (`30099`)** holds steady or drops (`≤ +1.5 cm/hr`), firing once when the threshold is initially crossed.
 4. **On-Demand Manual Check**
    * Triggering **Actions → Corrib River Monitor → Run workflow** always sends an immediate report to your phone, regardless of current river levels.
 
 ---
 
-## 3. Repository Structure
+## 3. Flow Rate Estimation & Expected Accuracy
+
+### How Flow (`m³/s`) Is Calculated
+Because the OPW real-time feed for Quincentennial Bridge (`30096`) publishes water level (stage, \(h\), in meters) rather than live volumetric discharge, the script estimates flow using a standard **power-law stage–discharge rating formula**:
+
+\[Q = C \cdot (h - h_0)^b\]
+
+* **\(Q\)**: Estimated river discharge in cubic meters per second (\(\text{m}^3/\text{s}\)).
+* **\(h\)**: Live water level at Quincentennial Bridge (`30096`).
+* **\(h_0\) (`0.10 m`)**: Effective zero-flow gauge offset.
+* **\(C\) (`165.0`) & \(b\) (`1.65`)**: Empirical channel-geometry coefficients scaled to typical River Corrib discharge ranges (~15–20 \(\text{m}^3/\text{s}\) in summer low flow up to ~200+ \(\text{m}^3/\text{s}\) in winter flood).
+
+### Expected Accuracy & Limitations
+* **Directional & Trend Accuracy (High):** The estimate reliably reflects **relative changes in current strength** from day to day and hour to hour—useful for comparing today's stream against previous outings.
+* **Absolute Volumetric Accuracy (±15% to ±30%):** Treat the `m³/s` figure as an **informed approximation rather than an official OPW gauged discharge**, for two main reasons:
+  1. **Barrage Gate Regulation (Backwater Effect):** Because the 16 hydraulic gates at the Galway Barrage actively impound and release water just downstream, the relationship between water height and water velocity is not fixed. Opening several gates can increase stream velocity while *lowering* or holding upstream stage steady—a condition where stage-only formulas underestimate true flow.
+  2. **Uncalibrated Coefficients:** Until calibrated directly against historical paired stage–discharge gaugings from the [OPW Hydro-Data portal](https://waterlevel.ie) (such as Wolfe Tone Bridge `30061` / Dangan `30098`), the default constants provide a realistic order-of-magnitude estimate rather than an exact hydrographic measurement.
+
+---
+
+## 4. Repository Structure
 
 ```text
 ├── monitor.py                  # Main Python script fetching OPW CSVs & sending ntfy alerts
 ├── .github/
 │   └── workflows/
 │       └── check.yml           # GitHub Actions schedule (runs every 15 mins)
-└── README.md                   # Documentation & maintenance guide
+└── README.md                   # Documentation, flow methodology & maintenance guide
 ```
 
 ---
 
-## 4. Setup & Configuration
+## 5. Setup & Maintenance
 
-### GitHub Secrets
-* **`NTFY_TOPIC`**: Stored under **Settings → Secrets and variables → Actions → Repository secrets**. Contains your private `ntfy.sh` topic string (without the `https://ntfy.sh` prefix).
-
-### Adjustable Parameters in `monitor.py`
-* **`STATIONS` dictionary (`p50`, `p90`, `p95`, `max_rec`)**: Reference levels in meters for each gauge. Cross-check against [OPW Hydro-Data](https://waterlevel.ie) or your rowing club's internal red/amber flag staff-gauge thresholds.
-* **`DS_GATE_SPIKE_CM = 6.0`**: Minimum 30-minute downstream rise (in cm) required to flag a probable gate adjustment.
-* **`DAILY_REPORT_HOUR_UTC = 7`**: UTC hour for the daily morning briefing.
-
----
-
-## 5. Maintenance & Troubleshooting
-
-* **GitHub Actions 60-Day Inactivity Pause:**
-  GitHub automatically disables scheduled cron workflows on repositories with no commits after **60 days**. GitHub will email you before pausing; to re-enable, open the **Actions** tab, select **Corrib River Monitor**, and click **Enable workflow**.
-* **Spring High Tide False Positives:**
-  Because **Galway Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Cross-check downstream spikes against upstream changes (`30099`) and Galway Harbour tide times.
-* **Datum / Sensor Updates:**
-  If OPW updates a station's staff datum or sensor channel (`_0001`), verify the live station page on `waterlevel.ie` and update the reference thresholds in `monitor.py`.
-* **OPW Fair-Use Polling:**
-  Keep the cron schedule at `*/15 * * * *` (every 15 minutes) or slower to respect OPW's open-data guidelines.
+* **GitHub Secret (`NTFY_TOPIC`):** Stored under **Settings → Secrets and variables → Actions → Repository secrets**. Contains your private `ntfy.sh` topic name (without the `https://ntfy.sh` prefix).
+* **Calibrating Thresholds:** Cross-check `p50`, `p90`, `p95`, and `max_rec` in `monitor.py` against [OPW Hydro-Data](https://waterlevel.ie) or your rowing club's internal red/amber flag staff-gauge rules.
+* **GitHub Actions 60-Day Inactivity Pause:** GitHub automatically disables scheduled workflows on repositories with no commits after **60 days**. GitHub will email you beforehand; open the **Actions** tab, select **Corrib River Monitor**, and click **Enable workflow** to resume.
+* **Spring High Tide Caveat:** Because **Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Cross-check downstream spikes against upstream changes (`30099`) and Galway Harbour tide times.
