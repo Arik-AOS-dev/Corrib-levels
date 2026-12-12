@@ -1,13 +1,12 @@
 import csv
-import io
 import os
 import urllib.request
 from datetime import datetime, timezone
 
-# 1. Configure your ntfy topic (set as a GitHub Secret or replace below)
+# 1. Reads your secret from GitHub Actions (Settings -> Secrets -> Actions -> NTFY_TOPIC)
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "your-secret-corrib-topic")
 
-# 2. Station definitions & OPW Hydro-Data reference levels (meters, live staff datum)
+# 2. OPW Station definitions & Hydro-Data reference benchmarks (meters)
 # Update p50 (Normal), p90 (High), p95, and max_rec from waterlevel.ie/hydro-data/
 STATIONS = {
     "30098": {
@@ -32,9 +31,9 @@ STATIONS = {
     },
 }
 
-# Alert triggers
-DS_GATE_SPIKE_CM = 6.0      # Alert if Barrage D/S jumps >= 6 cm in 30 mins (gate opening)
-DAILY_REPORT_HOUR_UTC = 7   # Send a full morning summary every day around 07:00 UTC
+# Alert & schedule settings
+DS_GATE_SPIKE_CM = 6.0      # Alert if Barrage D/S jumps >= 6 cm in 30 mins
+DAILY_REPORT_HOUR_UTC = 7   # Daily morning summary around 07:00 UTC (7am winter / 8am summer)
 
 
 def fetch_series(url):
@@ -70,12 +69,11 @@ def estimate_flow_m3s(quin_level_m):
     """
     if quin_level_m <= 0.15:
         return 15.0
-    # Power-law stage-discharge approximation: Q = C * (h - h0)^b
     return round(165.0 * ((quin_level_m - 0.10) ** 1.65), 1)
 
 
 def send_ntfy(title, message, priority="default"):
-    url = f"https://ntfy.sh{NTFY_TOPIC}"
+    url = f"https://ntfy.sh{NTFY_TOPIC.strip()}"
     req = urllib.request.Request(
         url,
         data=message.encode("utf-8"),
@@ -126,13 +124,14 @@ def main():
 
     now_utc = datetime.now(timezone.utc)
     is_morning_brief = (now_utc.hour == DAILY_REPORT_HOUR_UTC and now_utc.minute < 15)
+    is_manual_test = (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
 
     if alerts:
         title = "Corrib Flow / Gate Alert"
         body = "ALERTS:\n" + "\n".join(f"⚠️ {a}" for a in alerts) + "\n\nCURRENT LEVELS:\n" + "\n".join(report_lines)
         send_ntfy(title, body, priority="high")
-    elif is_morning_brief:
-        title = "Morning Corrib Rowing Report"
+    elif is_morning_brief or is_manual_test:
+        title = "Corrib Rowing Report"
         body = "\n".join(report_lines)
         send_ntfy(title, body, priority="default")
 
