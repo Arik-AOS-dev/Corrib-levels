@@ -11,36 +11,37 @@ Automated Python monitor and live GitHub Pages dashboard tracking River Corrib w
 
 ## 1. Monitored OPW Stations
 
-The script polls the official OPW 24-hour CSV endpoints every **15 minutes** via GitHub Actions:
+The script polls the official OPW 24-hour CSV endpoints (which log readings at 15-minute intervals) every **30 minutes** via GitHub Actions:
 
 | Station Name | OPW ID | Role in Rowing Assessment |
 | :--- | :--- | :--- |
 | **Dangan** | `30098` | Upper training stretch level & percentile band |
 | **Quincentennial Bridge** | `30096` | Mid-course level, percentile band, and baseline for estimated flow (`m³/s`) |
 | **Galway Barrage Upstream** | `30099` | Headwater pool level directly above the weir & club slipways |
-| **Galway Barrage Downstream** | `30097` | Tailwater level below the weir; rapid rises indicate sluice gate openings |
+| **Galway Barrage Downstream** | `30097` | Tidally influenced tailwater level below the weir; rapid rises indicate sluice gate openings |
 
 ---
 
 ## 2. Live Web Dashboard (`GitHub Pages`)
 
-The repository includes a lightweight, zero-dependency dashboard (`index.html`) backed by `data.json` (automatically updated every 15 minutes by GitHub Actions):
+The repository includes a lightweight, zero-dependency dashboard (`index.html`) backed by `data.json` (automatically refreshed every 30 minutes by GitHub Actions):
 * **Live Overview:** Displays current estimated discharge (`m³/s`), stream rating, Barrage gate status, and individual station cards showing current staff-gauge height (`m`), 1-hour change (`cm`), and 12-hour change (`cm`).
-* **12-Hour Trend Chart:** Plots the past 12 hours of 15-minute readings across all four stations—covering a full ~12.4-hour Galway Bay tidal cycle so natural tidal rises at Barrage Downstream (`30097`) can be distinguished from sudden gate openings.
+* **Dual-Axis 12-Hour Trend Chart:** Plots the past 12 hours of 15-minute OPW readings—using the **left Y-axis** for the three upstream stations (`30098`, `30096`, `30099`) and a dedicated **right Y-axis** (dashed line) for **Barrage Downstream (`30097`)** so ~1–2 m Galway Bay tidal cycles don't flatten smaller upstream changes.
 * **Hosting:** Served directly from the `main` branch (`/ (root)`) via **Settings → Pages** at `https://<your-github-username>.github.io/Corrib-levels/`.
 
 ---
 
 ## 3. How Push Alerts & Reports Work (`ntfy.sh`)
 
-1. **Daily Morning Report (`07:00 UTC`)**
-   * Sends a summary every morning (7:00 AM GMT / 8:00 AM IST) showing current staff-gauge heights (`m`), hourly rate of change (`cm/hr`), relative percentile classifications (`NORMAL`, `ABOVE NORMAL`, `HIGH >90%`, `VERY HIGH >95%`, `AT/ABOVE RECORD MAX`), and estimated flow (`m³/s`) with a descriptive stream rating.
+1. **Daily Morning Report (`07:00 Europe/Dublin`)**
+   * Sends one briefing each morning on the first workflow run at or after **07:00 Irish local time** (automatically adjusting between GMT and IST).
+   * Tracks `last_morning_report_date` inside `data.json` so GitHub Actions queue delays never cause missed reports or duplicate messages, and stamps every notification with the exact Irish date and time.
 2. **Threshold-Crossing High-Water Alerts (With Cooldown)**
-   * Triggers a high-priority push alert **only when** **Dangan**, **Quincentennial Bridge**, or **Barrage Upstream** crosses upward into `HIGH (>90%)`, `VERY HIGH (>95%)`, or `AT/ABOVE RECORD MAX`—preventing repeated 15-minute notifications once levels stabilize.
+   * Triggers a high-priority push alert **only when** **Dangan**, **Quincentennial Bridge**, or **Barrage Upstream** crosses upward into `HIGH (>90%)`, `VERY HIGH (>95%)`, or `AT/ABOVE RECORD MAX`—preventing repeated notifications once levels stabilize.
 3. **Probable Barrage Gate-Opening Alerts**
    * Triggers a high-priority push alert when **Barrage Downstream (`30097`)** rises by **≥ 8.0 cm/hr** while **Barrage Upstream (`30099`)** holds steady or drops (`≤ +1.5 cm/hr`), firing once when the threshold is initially crossed.
-4. **On-Demand Manual Check**
-   * Triggering **Actions → Corrib River Monitor → Run workflow** always sends an immediate report to your phone and refreshes `data.json`.
+4. **On-Demand & Push-Triggered Checks**
+   * Triggering **Actions → Corrib River Monitor → Run workflow**—or pushing an update to `monitor.py`—immediately runs the script, refreshes `data.json`, and sends a report.
 
 ---
 
@@ -81,11 +82,11 @@ To make the numeric discharge easier to interpret before an outing, `classify_fl
 
 ```text
 ├── monitor.py                  # Python script fetching OPW CSVs, writing data.json & sending ntfy alerts
-├── data.json                   # Auto-generated JSON snapshot powering the web dashboard (updated every 15m)
-├── index.html                  # GitHub Pages dashboard with station cards & 12-hour HTML5 Canvas trend chart
+├── data.json                   # Auto-generated JSON snapshot powering the web dashboard (updated every 30m)
+├── index.html                  # GitHub Pages dashboard with station cards & dual-axis 12-hour trend chart
 ├── .github/
 │   └── workflows/
-│       └── check.yml           # GitHub Actions schedule (runs every 15 mins & commits data.json)
+│       └── check.yml           # GitHub Actions schedule (runs every 30 mins & on monitor.py push)
 ├── WHATSAPP_OPTION.md          # Club WhatsApp group gateway integration notes & annual cost estimate
 └── README.md                   # Documentation, flow methodology & maintenance guide
 ```
@@ -97,4 +98,4 @@ To make the numeric discharge easier to interpret before an outing, `classify_fl
 * **GitHub Secret (`NTFY_TOPIC`):** Stored under **Settings → Secrets and variables → Actions → Repository secrets**. Contains your private `ntfy.sh` topic name (without the `https://ntfy.sh` prefix).
 * **Calibrating Thresholds:** Cross-check `p50`, `p90`, `p95`, and `max_rec` in `monitor.py` against [OPW Hydro-Data](https://waterlevel.ie) or your rowing club's internal red/amber flag staff-gauge rules.
 * **Workflow Activity:** Because `check.yml` commits updated `data.json` snapshots when river readings change, the repository stays active automatically without hitting GitHub's 60-day inactivity pause.
-* **Spring High Tide Caveat:** Because **Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Use the 12-hour chart to compare downstream tidal curves against upstream changes (`30099`).
+* **Spring High Tide Caveat:** Because **Barrage Downstream (`30097`)** is tidally influenced near Galway Bay, very high spring tides can occasionally mimic a gate-opening rise. Use the dual-axis 12-hour chart to compare downstream tidal curves against upstream changes (`30099`).
