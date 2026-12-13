@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Corrib River &amp; Rowing Conditions</title>
   <style>
-    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --ok: #22c55e; --warn: #f59e0b; --danger: #ef4444; --accent: #38bdf8; }
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --ok: #22c55e; --warn: #f59e0b; --danger: #ef4444; --accent: #38bdf8; --temp: #2dd4bf; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
     .wrap { max-width: 920px; margin: 0 auto; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 16px; }
     h1 { font-size: 1.4rem; margin: 0; }
     .updated { color: var(--muted); font-size: 0.85rem; }
-    .banner { background: var(--card); border-left: 5px solid var(--accent); border-radius: 10px; padding: 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
-    .flow-val { font-size: 1.8rem; font-weight: 700; }
-    .flow-band { color: var(--accent); font-weight: 600; margin-top: 4px; }
+    .banner { background: var(--card); border-left: 5px solid var(--accent); border-radius: 10px; padding: 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+    .metric-val { font-size: 1.75rem; font-weight: 700; }
+    .metric-sub { color: var(--accent); font-weight: 600; margin-top: 4px; font-size: 0.9rem; }
+    .temp-sub { color: var(--temp); font-weight: 600; margin-top: 4px; font-size: 0.9rem; }
     .gate-box { background: rgba(15, 23, 42, 0.5); padding: 10px 14px; border-radius: 8px; font-size: 0.9rem; align-self: center; }
     .gate-alert { border: 1px solid var(--danger); color: #fca5a5; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 12px; margin-bottom: 18px; }
@@ -24,13 +25,14 @@
     .st-level { font-size: 1.65rem; font-weight: 700; margin: 6px 0; }
     .st-band { font-size: 0.8rem; font-weight: 600; margin-bottom: 8px; }
     .deltas { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); border-top: 1px solid #334155; padding-top: 8px; }
-    .chart-card { background: var(--card); border-radius: 10px; padding: 16px; }
+    .chart-card { background: var(--card); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .chart-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
     .chart-card h2 { font-size: 1rem; margin: 0; color: var(--muted); }
     .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.82rem; color: #cbd5e1; }
     .legend-item { display: flex; align-items: center; gap: 6px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-    canvas { width: 100%; height: 290px; display: block; }
+    canvas.level-canvas { width: 100%; height: 285px; display: block; }
+    canvas.temp-canvas { width: 100%; height: 220px; display: block; }
     footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 16px; }
   </style>
 </head>
@@ -43,9 +45,14 @@
 
     <div class="banner">
       <div>
-        <div style="color: var(--muted); font-size: 0.85rem;">ESTIMATED DISCHARGE (QUINCENTENNIAL)</div>
-        <div class="flow-val" id="flow-val">-- m³/s</div>
-        <div class="flow-band" id="flow-band">--</div>
+        <div style="color: var(--muted); font-size: 0.82rem;">ESTIMATED DISCHARGE (QUINCENTENNIAL)</div>
+        <div class="metric-val" id="flow-val">-- m³/s</div>
+        <div class="metric-sub" id="flow-band">--</div>
+      </div>
+      <div>
+        <div style="color: var(--muted); font-size: 0.82rem;">WATER TEMP (DANGAN / UPSTREAM)</div>
+        <div class="metric-val" id="temp-val">-- °C</div>
+        <div class="temp-sub" id="temp-sub">--</div>
       </div>
       <div class="gate-box" id="gate-box">Checking Barrage gate status...</div>
     </div>
@@ -54,27 +61,35 @@
 
     <div class="chart-card">
       <div class="chart-header">
-        <h2>12-Hour Water Level Trend (Left: Upstream m • Right: Downstream m)</h2>
+        <h2>24-Hour Water Level Trend (Left: Upstream m • Right: Downstream m)</h2>
         <div class="legend" id="legend"></div>
       </div>
-      <canvas id="trendChart"></canvas>
+      <canvas id="trendChart" class="level-canvas"></canvas>
     </div>
 
-    <footer>Data: OPW Hydrometric Network (waterlevel.ie) • Updates every 15 mins via GitHub Actions</footer>
+    <div class="chart-card">
+      <div class="chart-header">
+        <h2>24-Hour Upstream Water Temperature (°C)</h2>
+        <div class="legend" id="tempLegend"></div>
+      </div>
+      <canvas id="tempChart" class="temp-canvas"></canvas>
+    </div>
+
+    <footer>Data: OPW Hydrometric Network (waterlevel.ie) • Updates every 30 mins via GitHub Actions</footer>
   </div>
-  <script>
+    <script>
     const UPSTREAM_IDS = ["30098", "30096", "30099"];
     const DOWNSTREAM_ID = "30097";
     const ORDER = ["30098", "30096", "30099", "30097"];
     const COLORS = { "30098": "#38bdf8", "30096": "#22c55e", "30099": "#f59e0b", "30097": "#f43f5e" };
-    const fmtDelta = (v) => (v >= 0 ? "+" + v.toFixed(1) : v.toFixed(1));
+    const fmtDelta = (v, unit) => (v >= 0 ? "+" + v.toFixed(1) : v.toFixed(1)) + " " + unit;
     let cachedData = null;
 
-    function makeDeltaBadge(label, val) {
+    function makeDeltaBadge(label, val, unit) {
       const wrap = document.createElement("span");
       wrap.textContent = label + " ";
       const b = document.createElement("strong");
-      b.textContent = fmtDelta(val) + " cm";
+      b.textContent = fmtDelta(val, unit);
       wrap.appendChild(b);
       return wrap;
     }
@@ -89,17 +104,17 @@
       return { minV, maxV };
     }
 
-    function drawChart(data) {
+    function drawLevelChart(data) {
       const canvas = document.getElementById("trendChart");
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
+      const H = 285;
       canvas.width = rect.width * dpr;
-      canvas.height = 290 * dpr;
+      canvas.height = H * dpr;
 
       const ctx = canvas.getContext("2d");
       ctx.scale(dpr, dpr);
       const W = rect.width;
-      const H = 290;
       const pad = { top: 16, right: 50, bottom: 28, left: 48 };
       const plotW = W - pad.left - pad.right;
       const plotH = H - pad.top - pad.bottom;
@@ -112,16 +127,18 @@
 
       UPSTREAM_IDS.forEach((sid) => {
         const st = data.stations[sid];
-        if (st && st.history_12h && st.history_12h.length) {
-          st.history_12h.forEach((p) => upVals.push(p.v));
-          if (!labels.length) labels = st.history_12h.map((p) => p.t.slice(11, 16));
+        const hist = st && (st.history_24h || st.history_12h);
+        if (hist && hist.length) {
+          hist.forEach((p) => upVals.push(p.v));
+          if (!labels.length) labels = hist.map((p) => p.t.slice(11, 16));
         }
       });
 
       const dsSt = data.stations[DOWNSTREAM_ID];
-      if (dsSt && dsSt.history_12h && dsSt.history_12h.length) {
-        dsSt.history_12h.forEach((p) => dsVals.push(p.v));
-        if (!labels.length) labels = dsSt.history_12h.map((p) => p.t.slice(11, 16));
+      const dsHist = dsSt && (dsSt.history_24h || dsSt.history_12h);
+      if (dsHist && dsHist.length) {
+        dsHist.forEach((p) => dsVals.push(p.v));
+        if (!labels.length) labels = dsHist.map((p) => p.t.slice(11, 16));
       }
 
       if (!upVals.length && !dsVals.length) return;
@@ -159,7 +176,7 @@
       ctx.fillStyle = "#94a3b8";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      const xStep = Math.max(1, Math.floor(labels.length / 6));
+      const xStep = Math.max(1, Math.floor(labels.length / 8));
       for (let i = 0; i < labels.length; i += xStep) {
         const x = pad.left + (plotW * i) / Math.max(1, labels.length - 1);
         ctx.fillText(labels[i], x, H - pad.bottom + 8);
@@ -167,8 +184,8 @@
 
       UPSTREAM_IDS.forEach((sid) => {
         const st = data.stations[sid];
-        if (!st || !st.history_12h || !st.history_12h.length) return;
-        const pts = st.history_12h;
+        const pts = st && (st.history_24h || st.history_12h);
+        if (!pts || !pts.length) return;
         ctx.save();
         ctx.strokeStyle = COLORS[sid];
         ctx.lineWidth = 2.2;
@@ -183,17 +200,109 @@
         ctx.restore();
       });
 
-      if (dsSt && dsSt.history_12h && dsSt.history_12h.length) {
-        const pts = dsSt.history_12h;
+      if (dsHist && dsHist.length) {
         ctx.save();
         ctx.strokeStyle = COLORS[DOWNSTREAM_ID];
         ctx.lineWidth = 2.2;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        pts.forEach((pt, idx) => {
-          const x = pad.left + (plotW * idx) / Math.max(1, pts.length - 1);
+        dsHist.forEach((pt, idx) => {
+          const x = pad.left + (plotW * idx) / Math.max(1, dsHist.length - 1);
           const y = pad.top + plotH - ((pt.v - dsBounds.minV) / (dsBounds.maxV - dsBounds.minV)) * plotH;
           if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    function drawTempChart(data) {
+      const canvas = document.getElementById("tempChart");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const H = 220;
+      canvas.width = rect.width * dpr;
+      canvas.height = H * dpr;
+
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const W = rect.width;
+      const pad = { top: 16, right: 20, bottom: 28, left: 48 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      ctx.clearRect(0, 0, W, H);
+
+      const wt = data.water_temp || {};
+      const pts = wt.history_24h || [];
+      if (!pts.length) {
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText("No temperature series available yet.", pad.left, pad.top + 20);
+        return;
+      }
+
+      let vals = [];
+      pts.forEach((p) => {
+        if (typeof p.avg === "number") vals.push(p.avg);
+        if (typeof p.dangan === "number") vals.push(p.dangan);
+      });
+
+      const bounds = getBounds(vals, 0.5);
+      const labels = pts.map((p) => p.t.slice(11, 16));
+
+      ctx.strokeStyle = "#334155";
+      ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textBaseline = "middle";
+
+      const steps = 4;
+      for (let i = 0; i <= steps; i++) {
+        const y = pad.top + plotH - (plotH * i) / steps;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+
+        const val = bounds.minV + ((bounds.maxV - bounds.minV) * i) / steps;
+        ctx.fillStyle = "#94a3b8";
+        ctx.textAlign = "right";
+        ctx.fillText(val.toFixed(1) + "°C", pad.left - 6, y);
+      }
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      const xStep = Math.max(1, Math.floor(labels.length / 8));
+      for (let i = 0; i < labels.length; i += xStep) {
+        const x = pad.left + (plotW * i) / Math.max(1, labels.length - 1);
+        ctx.fillText(labels[i], x, H - pad.bottom + 8);
+      }
+
+      ctx.save();
+      ctx.strokeStyle = "#2dd4bf";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      pts.forEach((pt, idx) => {
+        const x = pad.left + (plotW * idx) / Math.max(1, pts.length - 1);
+        const y = pad.top + plotH - ((pt.avg - bounds.minV) / (bounds.maxV - bounds.minV)) * plotH;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      if (pts.some((p) => typeof p.dangan === "number")) {
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        let started = false;
+        pts.forEach((pt, idx) => {
+          if (typeof pt.dangan !== "number") return;
+          const x = pad.left + (plotW * idx) / Math.max(1, pts.length - 1);
+          const y = pad.top + plotH - ((pt.dangan - bounds.minV) / (bounds.maxV - bounds.minV)) * plotH;
+          if (!started) { ctx.moveTo(x, y); started = true; }
           else ctx.lineTo(x, y);
         });
         ctx.stroke();
@@ -208,9 +317,20 @@
         const data = await res.json();
         cachedData = data;
 
-        document.getElementById("updated").textContent = "Last updated: " + data.updated_utc;
+        document.getElementById("updated").textContent = "Last updated: " + (data.updated_local || data.updated_utc);
         document.getElementById("flow-val").textContent = "~" + data.flow_m3s + " m³/s";
         document.getElementById("flow-band").textContent = data.flow_band;
+
+        const wt = data.water_temp || {};
+        if (typeof wt.dangan_c === "number") {
+          document.getElementById("temp-val").textContent = wt.dangan_c.toFixed(1) + " °C";
+          const avgTxt = typeof wt.upstream_avg_c === "number" ? "Upstream avg: " + wt.upstream_avg_c.toFixed(1) + "°C" : "Dangan (30098)";
+          const d24Txt = typeof wt.delta_24h_c === "number" ? " (" + fmtDelta(wt.delta_24h_c, "°C") + " / 24h)" : "";
+          document.getElementById("temp-sub").textContent = avgTxt + d24Txt;
+        } else if (typeof wt.upstream_avg_c === "number") {
+          document.getElementById("temp-val").textContent = wt.upstream_avg_c.toFixed(1) + " °C";
+          document.getElementById("temp-sub").textContent = "Upstream average";
+        }
 
         const gateBox = document.getElementById("gate-box");
         gateBox.textContent = (data.gate_spike_active ? "⚠️ " : "✅ ") + data.gate_note;
@@ -242,7 +362,8 @@
 
           const deltasDiv = document.createElement("div");
           deltasDiv.className = "deltas";
-          deltasDiv.append(makeDeltaBadge("1h:", st.delta_1h_cm), makeDeltaBadge("12h:", st.delta_12h_cm));
+          const delta24 = typeof st.delta_24h_cm === "number" ? st.delta_24h_cm : (st.delta_12h_cm || 0);
+          deltasDiv.append(makeDeltaBadge("1h:", st.delta_1h_cm, "cm"), makeDeltaBadge("24h:", delta24, "cm"));
 
           card.append(nameDiv, levelDiv, bandDiv, deltasDiv);
           cardsEl.appendChild(card);
@@ -257,16 +378,35 @@
           legendEl.appendChild(item);
         });
 
-        drawChart(data);
+        const tempLegend = document.getElementById("tempLegend");
+        tempLegend.innerHTML = "";
+        [["#2dd4bf", "Upstream Avg"], ["#38bdf8", "Dangan (dashed)"]].forEach(([col, lbl]) => {
+          const item = document.createElement("div");
+          item.className = "legend-item";
+          const dot = document.createElement("span");
+          dot.className = "dot";
+          dot.style.backgroundColor = col;
+          item.append(dot, document.createTextNode(lbl));
+          tempLegend.appendChild(item);
+        });
+
+        drawLevelChart(data);
+        drawTempChart(data);
       } catch (err) {
         document.getElementById("updated").textContent = "Waiting for first data.json run — trigger Actions → Run workflow.";
       }
     }
 
-    window.addEventListener("resize", () => { if (cachedData) drawChart(cachedData); });
+    window.addEventListener("resize", () => {
+      if (cachedData) {
+        drawLevelChart(cachedData);
+        drawTempChart(cachedData);
+      }
+    });
     loadDashboard();
   </script>
 </body>
 </html>
+
 
   
