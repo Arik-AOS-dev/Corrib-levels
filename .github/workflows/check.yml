@@ -2,8 +2,11 @@ name: Corrib River Monitor
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+  push:
+    paths:
+      - "monitor.py"
 
 permissions:
   contents: write
