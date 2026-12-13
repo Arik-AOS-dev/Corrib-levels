@@ -16,14 +16,15 @@ STATIONS = {
     "30097": {"name": "Barrage Downstream", "p50": 1.50, "p90": 2.45, "p95": 2.75, "max_rec": 3.20},
 }
 
-DS_GATE_SPIKE_CM_HR = 8.0   # Alert if Barrage D/S rises >= 8.0 cm/hr while U/S holds steady/drops
-MORNING_REPORT_HOUR_LOCAL = 7  # Send daily briefing on first run at or after 07:00 Irish time
+UPSTREAM_IDS = ("30098", "30096", "30099")
+DS_GATE_SPIKE_CM_HR = 8.0
+MORNING_REPORT_HOUR_LOCAL = 7
 
-def build_csv_url(station_id):
-    return "https://waterlevel.ie" + "/data/day/" + f"{station_id}_0001.csv"
+def build_csv_url(station_id, sensor_code="0001"):
+    return "https://waterlevel.ie" + "/data/day/" + f"{station_id}_{sensor_code}.csv"
 
-def fetch_series(station_id):
-    url = build_csv_url(station_id)
+def fetch_series(station_id, sensor_code="0001"):
+    url = build_csv_url(station_id, sensor_code)
     req = urllib.request.Request(url, headers={"User-Agent": "CorribRowingMonitor/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -31,11 +32,17 @@ def fetch_series(station_id):
     except urllib.error.HTTPError as e:
         print(f"Warning: {url} returned HTTP {e.code}")
         return []
+    except Exception as e:
+        print(f"Warning: failed to fetch {url}: {e}")
+        return []
     rows = []
     for row in csv.reader(lines):
         if len(row) >= 2 and row[0][:4].isdigit():
             try:
-                rows.append((row[0], float(row[1])))
+                val = float(row[1])
+                if sensor_code == "0002" and (val < -5.0 or val > 40.0):
+                    continue
+                rows.append((row[0], val))
             except ValueError:
                 continue
     return rows
@@ -118,7 +125,7 @@ def main():
     dashboard_stations = {}
 
     for sid, cfg in STATIONS.items():
-        series = fetch_series(sid)
+        series = fetch_series(sid, "0001")
         if len(series) < 6:
             report_lines.append(f"• {cfg['name']}: No recent data")
             continue
@@ -128,12 +135,13 @@ def main():
         _, val_1hr_ago = series[-5]
         _, val_75m_ago = series[-6]
 
-        idx_12hr = -49 if len(series) >= 49 else 0
-        _, val_12hr_ago = series[idx_12hr]
+        # 24 hours ago = 96 x 15-min intervals (fallback to oldest available)
+        idx_24hr = -97 if len(series) >= 97 else 0
+        _, val_24hr_ago = series[idx_24hr]
 
         delta_cm_hr = round((val_now - val_1hr_ago) * 100, 1)
         prev_delta_cm_hr = round((val_prev - val_75m_ago) * 100, 1)
-        delta_cm_12hr = round((val_now - val_12hr_ago) * 100, 1)
+        delta_cm_24hr = round((val_now - val_24hr_ago) * 100, 1)
 
         latest_vals[sid] = val_now
         deltas_hr[sid] = delta_cm_hr
@@ -145,25 +153,58 @@ def main():
             f"• {cfg['name']}: {val_now:.3f}m ({sign}{delta_cm_hr}cm/hr) — {band}"
         )
 
-        recent_12h = [{"t": t, "v": v} for t, v in series[-49:]]
+        recent_24h = [{"t": t, "v": v} for t, v in series[-97:]]
         dashboard_stations[sid] = {
             "name": cfg["name"],
             "timestamp": ts_now,
             "level_m": round(val_now, 3),
             "delta_1h_cm": delta_cm_hr,
-            "delta_12h_cm": delta_cm_12hr,
+            "delta_24h_cm": delta_cm_24hr,
             "band": band,
             "severity": severity_rank(val_now, cfg),
             "p50": cfg["p50"],
             "p90": cfg["p90"],
             "p95": cfg["p95"],
             "max_rec": cfg["max_rec"],
-            "history_12h": recent_12h,
+            "history_24h": recent_24h,
         }
 
-        if sid in ("30098", "30096", "30099"):
+        if sid in UPSTREAM_IDS:
             if severity_rank(val_now, cfg) > severity_rank(val_prev, cfg):
                 alerts.append(f"{cfg['name']} crossed into {band} ({val_now:.3f}m)")
+
+    # Fetch upstream water temperatures (sensor 0002)
+    temp_series_by_id = {}
+    latest_temps = {}
+    for sid in UPSTREAM_IDS:
+        t_series = fetch_series(sid, "0002")
+        if t_series:
+            temp_series_by_id[sid] = t_series[-97:]
+            latest_temps[sid] = round(t_series[-1][1], 1)
+
+    dangan_temp = latest_temps.get("30098")
+    upstream_avg_temp = (
+        round(sum(latest_temps.values()) / len(latest_temps), 1)
+        if latest_temps
+        else None
+    )
+
+    # Build 24h temperature history (Dangan + Upstream Avg aligned by timestamp)
+    temp_by_ts = {}
+    for sid, pts in temp_series_by_id.items():
+        for ts, val in pts:
+            temp_by_ts.setdefault(ts, {})[sid] = val
+
+    temp_history_24h = []
+    for ts in sorted(temp_by_ts.keys())[-97:]:
+        readings = temp_by_ts[ts]
+        avg_val = round(sum(readings.values()) / len(readings), 1)
+        dangan_val = round(readings["30098"], 1) if "30098" in readings else None
+        temp_history_24h.append({"t": ts, "avg": avg_val, "dangan": dangan_val})
+
+    temp_24h_delta = None
+    if len(temp_history_24h) >= 2 and upstream_avg_temp is not None:
+        temp_24h_delta = round(upstream_avg_temp - temp_history_24h[0]["avg"], 1)
 
     ds_jump = deltas_hr.get("30097", 0.0)
     prev_ds_jump = prev_deltas_hr.get("30097", 0.0)
@@ -178,6 +219,16 @@ def main():
     est_flow = estimate_flow_m3s(latest_vals.get("30096", 0.55))
     flow_band = classify_flow(est_flow)
     report_lines.append(f"\nEst. River Flow: ~{est_flow} m³/s — {flow_band}")
+
+    if upstream_avg_temp is not None:
+        if dangan_temp is not None and len(latest_temps) > 1:
+            report_lines.append(
+                f"Water Temp: {dangan_temp:.1f}°C at Dangan (Upstream avg: {upstream_avg_temp:.1f}°C)"
+            )
+        elif dangan_temp is not None:
+            report_lines.append(f"Water Temp (Dangan): {dangan_temp:.1f}°C")
+        else:
+            report_lines.append(f"Water Temp (Upstream avg): {upstream_avg_temp:.1f}°C")
 
     is_morning_due = (
         now_local.hour >= MORNING_REPORT_HOUR_LOCAL
@@ -203,6 +254,13 @@ def main():
         "last_morning_report_date": last_report_date,
         "flow_m3s": est_flow,
         "flow_band": flow_band,
+        "water_temp": {
+            "dangan_c": dangan_temp,
+            "upstream_avg_c": upstream_avg_temp,
+            "by_station_c": latest_temps,
+            "delta_24h_c": temp_24h_delta,
+            "history_24h": temp_history_24h,
+        },
         "gate_spike_active": gate_alert_active,
         "gate_note": (
             f"Probable gate opening detected (D/S {ds_jump:+.1f} cm/hr, U/S {us_delta:+.1f} cm/hr)"
