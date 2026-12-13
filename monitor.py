@@ -4,8 +4,10 @@ import os
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
+DUBLIN_TZ = ZoneInfo("Europe/Dublin")
 
 STATIONS = {
     "30098": {"name": "Dangan", "p50": 0.45, "p90": 0.72, "p95": 0.85, "max_rec": 1.25},
@@ -14,8 +16,8 @@ STATIONS = {
     "30097": {"name": "Barrage Downstream", "p50": 1.50, "p90": 2.45, "p95": 2.75, "max_rec": 3.20},
 }
 
-DS_GATE_SPIKE_CM_HR = 8.0
-DAILY_REPORT_HOUR_UTC = 7
+DS_GATE_SPIKE_CM_HR = 8.0   # Alert if Barrage D/S rises >= 8.0 cm/hr while U/S holds steady/drops
+MORNING_REPORT_HOUR_LOCAL = 7  # Send daily briefing on first run at or after 07:00 Irish time
 
 def build_csv_url(station_id):
     return "https://waterlevel.ie" + "/data/day/" + f"{station_id}_0001.csv"
@@ -78,6 +80,15 @@ def classify_flow(flow_m3s):
         return "MODERATE STREAM (50-70%)"
     return "NORMAL / LIGHT STREAM (<50%)"
 
+def load_previous_state():
+    if not os.path.exists("data.json"):
+        return {}
+    try:
+        with open("data.json", "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
 def send_ntfy(title, message, priority="default"):
     if not NTFY_TOPIC:
         raise ValueError("NTFY_TOPIC secret is empty or missing in GitHub Secrets.")
@@ -91,7 +102,15 @@ def send_ntfy(title, message, priority="default"):
     urllib.request.urlopen(req, timeout=15)
 
 def main():
-    report_lines = []
+    prev_state = load_previous_state()
+    last_report_date = prev_state.get("last_morning_report_date", "")
+
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(DUBLIN_TZ)
+    today_local_str = now_local.strftime("%Y-%m-%d")
+    stamp_local = now_local.strftime("%a %d %b %Y, %H:%M %Z")
+
+    report_lines = [f"Time: {stamp_local}\n"]
     alerts = []
     latest_vals = {}
     deltas_hr = {}
@@ -109,7 +128,6 @@ def main():
         _, val_1hr_ago = series[-5]
         _, val_75m_ago = series[-6]
 
-        # 12 hours ago = 48 x 15-min intervals (fallback to oldest available if shorter)
         idx_12hr = -49 if len(series) >= 49 else 0
         _, val_12hr_ago = series[idx_12hr]
 
@@ -127,7 +145,6 @@ def main():
             f"• {cfg['name']}: {val_now:.3f}m ({sign}{delta_cm_hr}cm/hr) — {band}"
         )
 
-        # Save last 49 points (~12 hours) for dashboard chart
         recent_12h = [{"t": t, "v": v} for t, v in series[-49:]]
         dashboard_stations[sid] = {
             "name": cfg["name"],
@@ -162,9 +179,28 @@ def main():
     flow_band = classify_flow(est_flow)
     report_lines.append(f"\nEst. River Flow: ~{est_flow} m³/s — {flow_band}")
 
-    now_utc = datetime.now(timezone.utc)
+    is_morning_due = (
+        now_local.hour >= MORNING_REPORT_HOUR_LOCAL
+        and last_report_date != today_local_str
+    )
+    is_manual_test = (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
+
+    if alerts:
+        title = "Corrib Flow / Gate Alert"
+        body = "ALERTS:\n" + "\n".join(f"⚠️ {a}" for a in alerts) + "\n\nCURRENT LEVELS:\n" + "\n".join(report_lines)
+        send_ntfy(title, body, priority="high")
+    elif is_morning_due or is_manual_test:
+        title = "Corrib Rowing Report"
+        body = "\n".join(report_lines)
+        send_ntfy(title, body, priority="default")
+
+    if is_morning_due:
+        last_report_date = today_local_str
+
     dashboard_payload = {
         "updated_utc": now_utc.strftime("%Y-%m-%d %H:%M UTC"),
+        "updated_local": stamp_local,
+        "last_morning_report_date": last_report_date,
         "flow_m3s": est_flow,
         "flow_band": flow_band,
         "gate_spike_active": gate_alert_active,
@@ -177,18 +213,6 @@ def main():
     }
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(dashboard_payload, f, indent=2)
-
-    is_morning_brief = (now_utc.hour == DAILY_REPORT_HOUR_UTC and now_utc.minute < 15)
-    is_manual_test = (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
-
-    if alerts:
-        title = "Corrib Flow / Gate Alert"
-        body = "ALERTS:\n" + "\n".join(f"⚠️ {a}" for a in alerts) + "\n\nCURRENT LEVELS:\n" + "\n".join(report_lines)
-        send_ntfy(title, body, priority="high")
-    elif is_morning_brief or is_manual_test:
-        title = "Corrib Rowing Report"
-        body = "\n".join(report_lines)
-        send_ntfy(title, body, priority="default")
 
 if __name__ == "__main__":
     main()
